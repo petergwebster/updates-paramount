@@ -395,7 +395,7 @@ function buildRows(ordersText, productsText, asOf) {
         // flagged order must carry PO · SKU · pattern/colorway · customer so
         // the daily audit report is forward-ready without a manual join.
         // First print line's identity wins; multi-SKU orders keep line 1.
-        item_sku: itemSku || null, pattern: lineDescription || null,
+        item_sku: itemSku || null, material: material || null, pattern: lineDescription || null,
         color: color || null, customer_name: customerName || null,
         // Bucket persisted at the LEDGER level (8/2): an invoiced order leaves
         // sched_wip_rows, and with it its bucket — which made invoiced-by-bucket
@@ -429,6 +429,7 @@ function buildRows(ordersText, productsText, asOf) {
       if (orderStatus) cur.last_status = orderStatus
       if (!cur.po_number && poNumber) cur.po_number = poNumber
       if (!cur.item_sku && itemSku) cur.item_sku = itemSku
+      if (!cur.material && material) cur.material = material
       if (!cur.pattern && lineDescription) cur.pattern = lineDescription
       if (!cur.color && color) cur.color = color
       if (!cur.customer_name && customerName) cur.customer_name = customerName
