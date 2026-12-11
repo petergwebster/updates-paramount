@@ -981,9 +981,11 @@ const runSync = async (event) => {
     // so net invoiced for a period = gross (by invoice_date) + these (by
     // cancelled_date). Own fetch + own try/catch AFTER the guard -- same
     // isolation as po_lines/ledger: credits can never fail the WIP snapshot the
-    // floor depends on. Upsert by (order_number,line_number,cancellation_ref);
-    // never pruned. DAX [Income Credited] / [Yards Credited] source (old
-    // X-Data Credits query) the auto feed had been missing.
+    // floor depends on. InvoiceAdjustments is a FULL snapshot with no reliable
+    // natural key (several SKU lines per credit memo, some blank line numbers),
+    // so we MIRROR it: clear the table, then reload it, inside the >=10 guard.
+    // DAX [Income Credited] / [Yards Credited] source (old X-Data Credits
+    // query) the auto feed had been missing.
     try {
       const adjText = await fetchCsv('InvoiceAdjustments')
       const { records: adjRecs } = parseCsv(adjText)
@@ -993,7 +995,7 @@ const runSync = async (event) => {
         .filter(r => pick(r, ['ORDER_NUMBER','ORDERNUMBER']) && pick(r, ['CANCELLATION_REFERENCE_NUMBER','CANCELLATIONREFERENCENUMBER']))
         .map(r => ({
           order_number:                  clean(pick(r, ['ORDER_NUMBER','ORDERNUMBER'])),
-          line_number:                   toIntOrNull(pick(r, ['LINE_NUMBER','LINENUMBER'])) ?? 0,
+          line_number:                   toIntOrNull(pick(r, ['LINE_NUMBER','LINENUMBER'])),
           cancellation_reference_number: clean(pick(r, ['CANCELLATION_REFERENCE_NUMBER','CANCELLATIONREFERENCENUMBER'])),
           item_sku:                      clean(pick(r, ['ITEM_SKU','ITEMSKU'])) || null,
           cancelled_date:                dIso(pick(r, ['CANCELLED_DATE','CANCELLEDDATE'])),
@@ -1004,11 +1006,14 @@ const runSync = async (event) => {
           last_seen: new Date().toISOString(),
         }))
       if (adjRows.length >= 10) {
+        // Mirror the full report: clear (surrogate-id table) then reload.
+        const delRes = await fetch(`${SUPABASE_URL}/rest/v1/order_credits?id=gte.0`,
+          { method: 'DELETE', headers: SB_HEADERS })
+        if (!delRes.ok) throw new Error(`order_credits clear failed: ${delRes.status} ${await delRes.text()}`)
         for (let i = 0; i < adjRows.length; i += 500) {
-          await sbUpsert('order_credits', adjRows.slice(i, i + 500),
-            'order_number,line_number,cancellation_reference_number')
+          await sbInsert('order_credits', adjRows.slice(i, i + 500))
         }
-        result.order_credits_upserted = adjRows.length
+        result.order_credits_loaded = adjRows.length
       } else {
         result.order_credits_skipped = `only ${adjRows.length} adjustment lines parsed -- refused (mini guard)`
       }
