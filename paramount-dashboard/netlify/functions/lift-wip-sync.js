@@ -975,6 +975,48 @@ const runSync = async (event) => {
       result.po_lines_error = e.message
     }
 
+    // ORDER CREDITS -- LIFT InvoiceAdjustments report (cancellations/credits).
+    // order_ledger carries the GROSS invoiced amount; a cancellation is booked
+    // here by CANCELLED_DATE (often a LATER period than the original invoice),
+    // so net invoiced for a period = gross (by invoice_date) + these (by
+    // cancelled_date). Own fetch + own try/catch AFTER the guard -- same
+    // isolation as po_lines/ledger: credits can never fail the WIP snapshot the
+    // floor depends on. Upsert by (order_number,line_number,cancellation_ref);
+    // never pruned. DAX [Income Credited] / [Yards Credited] source (old
+    // X-Data Credits query) the auto feed had been missing.
+    try {
+      const adjText = await fetchCsv('InvoiceAdjustments')
+      const { records: adjRecs } = parseCsv(adjText)
+      const numAdj = v => { const n = Number(String(v).replace(/,/g, '')); return Number.isFinite(n) ? n : null }
+      const dIso = v => { const d = parseDate(v); return d ? d.toISOString().slice(0, 10) : null }
+      const adjRows = adjRecs
+        .filter(r => pick(r, ['ORDER_NUMBER','ORDERNUMBER']) && pick(r, ['CANCELLATION_REFERENCE_NUMBER','CANCELLATIONREFERENCENUMBER']))
+        .map(r => ({
+          order_number:                  clean(pick(r, ['ORDER_NUMBER','ORDERNUMBER'])),
+          line_number:                   toIntOrNull(pick(r, ['LINE_NUMBER','LINENUMBER'])) ?? 0,
+          cancellation_reference_number: clean(pick(r, ['CANCELLATION_REFERENCE_NUMBER','CANCELLATIONREFERENCENUMBER'])),
+          item_sku:                      clean(pick(r, ['ITEM_SKU','ITEMSKU'])) || null,
+          cancelled_date:                dIso(pick(r, ['CANCELLED_DATE','CANCELLEDDATE'])),
+          qty_change:                    numAdj(pick(r, ['QTY_CHANGE','QTYCHANGE'])),
+          unit_price_change:             numAdj(pick(r, ['UNIT_PRICE_CHANGE','UNITPRICECHANGE'])),
+          extended_price_change:         numAdj(pick(r, ['EXTENDED_PRICE_CHANGE','EXTENDEDPRICECHANGE'])),
+          customer_name:                 clean(pick(r, ['CUSTOMER_NAME','CUSTOMERNAME'])) || null,
+          last_seen: new Date().toISOString(),
+        }))
+      if (adjRows.length >= 10) {
+        for (let i = 0; i < adjRows.length; i += 500) {
+          await sbUpsert('order_credits', adjRows.slice(i, i + 500),
+            'order_number,line_number,cancellation_reference_number')
+        }
+        result.order_credits_upserted = adjRows.length
+      } else {
+        result.order_credits_skipped = `only ${adjRows.length} adjustment lines parsed -- refused (mini guard)`
+      }
+    } catch (e) {
+      console.error('(note) order_credits ingest failed -- snapshot still written:', e.message)
+      result.order_credits_error = e.message
+    }
+
     result.snapshot_id = snapshotId
     console.log(`lift-wip-sync: wrote snapshot ${snapshotId} with ${rows.length} rows`)
     await recordHealth(true, { snapshot_id: snapshotId, rows: rows.length })
