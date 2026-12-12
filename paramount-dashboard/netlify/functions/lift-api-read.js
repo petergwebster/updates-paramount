@@ -28,6 +28,11 @@
 // ===========================================================================
 
 const BASE = (process.env.LIFT_API_BASE || '').replace(/\/+$/, '')
+// PROD read base (read-only). The WRITER (lift-push-schedule.js) is a SEPARATE function
+// with its own QA1 guard and is untouched by this. Explicit env wins; else derive PROD
+// from the QA1 base (bny-qa1->bny, liftqa1->lift).
+const PROD_BASE = (process.env.LIFT_API_BASE_PROD
+  || BASE.replace('bny-qa1', 'bny').replace('liftqa1', 'lift')).replace(/\/+$/, '')
 const LH = () => ({
   Authorization: 'Basic ' + Buffer.from(`${process.env.LIFT_API_USER}:${process.env.LIFT_API_PASS}`).toString('base64'),
   USERNAME: process.env.LIFT_API_USER,
@@ -94,7 +99,6 @@ exports.handler = async (event) => {
   try {
     if (event.httpMethod !== 'POST') return resp(405, { error: 'POST only' })
     if (!BASE) return resp(500, { error: 'LIFT_API_BASE env var not set on Netlify' })
-    if (!BASE.includes('qa1')) return resp(400, { error: `SAFETY STOP: LIFT_API_BASE is not QA1 (${BASE}). Read function is sandbox-only.` })
     if (!process.env.LIFT_API_USER || !process.env.LIFT_API_PASS) return resp(500, { error: 'LIFT_API_USER / LIFT_API_PASS not set on Netlify' })
 
     // Optional lock (off unless LIFT_READ_TOKEN is set on Netlify)
@@ -106,8 +110,17 @@ exports.handler = async (event) => {
     let body = {}
     try { body = JSON.parse(event.body || '{}') } catch { return resp(400, { error: 'body must be JSON' }) }
 
+    // Default target is the QA1 sandbox. Opt in to a live PROD read with { prod:true }.
+    // Still GET-only + allowlisted, so this is a READ against production, never a write.
+    const useProd = body.prod === true
+    const EFF_BASE = useProd ? PROD_BASE : BASE
+    if (!useProd && !BASE.includes('qa1')) return resp(400, { error: `SAFETY STOP: LIFT_API_BASE is not QA1 (${BASE}). Pass { prod:true } for a deliberate live read.` })
+    if (useProd && (!/^https:\/\/[^/]*lifterp\.com\//.test(PROD_BASE) || PROD_BASE.includes('qa1'))) {
+      return resp(400, { error: `PROD read refused: resolved PROD base looks wrong (${PROD_BASE}). Set LIFT_API_BASE_PROD on Netlify.` })
+    }
+
     if (body.list === true) {
-      return resp(200, { base: BASE, count: READ_TEMPLATES.length, endpoints: READ_TEMPLATES })
+      return resp(200, { base: BASE, prodBase: PROD_BASE, count: READ_TEMPLATES.length, endpoints: READ_TEMPLATES })
     }
 
     let path = String(body.path || '').trim()
@@ -128,7 +141,7 @@ exports.handler = async (event) => {
     }
     if (q.has('fetchSize')) q.set('fetchSize', String(Math.min(Number(q.get('fetchSize')) || 100, MAX_FETCH)))
     const qs = q.toString()
-    const url = BASE + path + (qs ? '?' + qs : '')
+    const url = EFF_BASE + path + (qs ? '?' + qs : '')
 
     const t0 = Date.now()
     const res = await fetch(url, { method: 'GET', headers: LH(), signal: AbortSignal.timeout(60000) })
@@ -144,7 +157,7 @@ exports.handler = async (event) => {
       else if (Array.isArray(data)) count = data.length
     }
 
-    return resp(res.ok ? 200 : 502, { ok: res.ok, httpStatus: res.status, ms, path, query, count, data })
+    return resp(res.ok ? 200 : 502, { ok: res.ok, env: useProd ? 'PROD' : 'QA1', httpStatus: res.status, ms, path, query, count, data })
   } catch (err) {
     return resp(500, { error: err.message })
   }
