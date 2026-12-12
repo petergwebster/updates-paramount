@@ -110,14 +110,16 @@ exports.handler = async (event) => {
     let body = {}
     try { body = JSON.parse(event.body || '{}') } catch { return resp(400, { error: 'body must be JSON' }) }
 
-    // Default target is the QA1 sandbox. Opt in to a live PROD read with { prod:true }.
-    // Still GET-only + allowlisted, so this is a READ against production, never a write.
-    const useProd = body.prod === true
-    const EFF_BASE = useProd ? PROD_BASE : BASE
-    if (!useProd && !BASE.includes('qa1')) return resp(400, { error: `SAFETY STOP: LIFT_API_BASE is not QA1 (${BASE}). Pass { prod:true } for a deliberate live read.` })
-    if (useProd && (!/^https:\/\/[^/]*lifterp\.com\//.test(PROD_BASE) || PROD_BASE.includes('qa1'))) {
+    // Default target is LIVE PROD -- reads are harmless and the subscription is live.
+    // Opt back into the QA1 sandbox with { qa1:true }. Still GET-only + allowlisted,
+    // so this is only ever a READ against production, never a write.
+    const useQa1 = body.qa1 === true
+    const useProd = !useQa1
+    const EFF_BASE = useQa1 ? BASE : PROD_BASE
+    if (!useQa1 && (!/^https:\/\/[^/]*lifterp\.com\//.test(PROD_BASE) || PROD_BASE.includes('qa1'))) {
       return resp(400, { error: `PROD read refused: resolved PROD base looks wrong (${PROD_BASE}). Set LIFT_API_BASE_PROD on Netlify.` })
     }
+    if (useQa1 && !BASE.includes('qa1')) return resp(400, { error: `QA1 requested but LIFT_API_BASE is not QA1 (${BASE}).` })
 
     if (body.list === true) {
       return resp(200, { base: BASE, prodBase: PROD_BASE, count: READ_TEMPLATES.length, endpoints: READ_TEMPLATES })
