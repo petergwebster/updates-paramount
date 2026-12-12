@@ -1023,6 +1023,58 @@ const runSync = async (event) => {
       result.order_credits_error = e.message
     }
 
+    // LIFT ON-HAND YARDS -- live substrate inventory (OnHandYards report).
+    // Per item per location, with bolt dimensions (LENGTH = bolt size / put-up,
+    // WIDTH = roll width) as STRUCTURED fields -- the "Bolt Size" shown on a
+    // LIFT order/PO line, which the orders flush does NOT export. Replaces the
+    // stale month-end inventory_snapshot as the LIVE on-hand source. Own fetch +
+    // own try/catch AFTER the guard: inventory can never fail the WIP snapshot.
+    // Full snapshot, no reliable natural key -> MIRROR it (clear + reload),
+    // inside a >=50 guard (the report runs to thousands of rows).
+    try {
+      const ohText = await fetchCsv('OnHandYards')
+      const { records: ohRecs } = parseCsv(ohText)
+      const num = v => { const n = Number(String(v).replace(/,/g, '')); return Number.isFinite(n) ? n : null }
+      const dIso = v => { const d = parseDate(v); return d ? d.toISOString().slice(0, 10) : null }
+      const ohRows = ohRecs
+        .filter(r => clean(pick(r, ['ITEM_NUMBER','ITEMNUMBER'])))
+        .map(r => ({
+          item_number:                clean(pick(r, ['ITEM_NUMBER','ITEMNUMBER'])) || null,
+          material_category:          clean(pick(r, ['MATERIAL_CATEGORY','MATERIALCATEGORY'])) || null,
+          material_sub_category:      clean(pick(r, ['MATERIAL_SUB_CATEGORY','MATERIALSUBCATEGORY'])) || null,
+          storage_type:               clean(pick(r, ['STORAGE_TYPE','STORAGETYPE'])) || null,
+          type:                       clean(pick(r, ['TYPE'])) || null,
+          reorder_mode:               clean(pick(r, ['REORDER_MODE','REORDERMODE'])) || null,
+          length:                     num(pick(r, ['LENGTH'])),
+          width:                      num(pick(r, ['WIDTH'])),
+          qty:                        num(pick(r, ['QTY'])),
+          unit_cost:                  num(pick(r, ['UNIT_COST','UNITCOST'])),
+          total_value:                num(pick(r, ['TOTAL_VALUE','TOTALVALUE'])),
+          additional_estimating_cost: num(pick(r, ['ADDITIONAL_ESTIMATING_COST','ADDITIONALESTIMATINGCOST'])),
+          location_name:              clean(pick(r, ['INVENTORY_LOCATION_NAME','INVENTORYLOCATIONNAME'])) || null,
+          location_type:              clean(pick(r, ['LOCATION_TYPE','LOCATIONTYPE'])) || null,
+          vendor_name:                clean(pick(r, ['VENDOR_NAME','VENDORNAME'])) || null,
+          status:                     clean(pick(r, ['STATUS'])) || null,
+          detail_id:                  clean(pick(r, ['DETAIL_ID','DETAILID'])) || null,
+          creation_date:              dIso(pick(r, ['CREATION_DATE','CREATIONDATE'])),
+          as_of:                      new Date().toISOString(),
+        }))
+      if (ohRows.length >= 50) {
+        const delRes = await fetch(`${SUPABASE_URL}/rest/v1/lift_onhand?id=gte.0`,
+          { method: 'DELETE', headers: SB_HEADERS })
+        if (!delRes.ok) throw new Error(`lift_onhand clear failed: ${delRes.status} ${await delRes.text()}`)
+        for (let i = 0; i < ohRows.length; i += 500) {
+          await sbInsert('lift_onhand', ohRows.slice(i, i + 500))
+        }
+        result.lift_onhand_loaded = ohRows.length
+      } else {
+        result.lift_onhand_skipped = `only ${ohRows.length} on-hand rows parsed -- refused (mini guard)`
+      }
+    } catch (e) {
+      console.error('(note) lift_onhand ingest failed -- snapshot still written:', e.message)
+      result.lift_onhand_error = e.message
+    }
+
     result.snapshot_id = snapshotId
     console.log(`lift-wip-sync: wrote snapshot ${snapshotId} with ${rows.length} rows`)
     await recordHealth(true, { snapshot_id: snapshotId, rows: rows.length })
