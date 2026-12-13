@@ -1,0 +1,101 @@
+name: Paramount reporting refresh
+
+# Rebuilds the five Paramount workbooks from live Supabase data and pushes them
+# to ShareFile. Runs hourly on weekdays, and on demand ("Run workflow").
+#
+# Secrets required (repo Settings -> Secrets and variables -> Actions):
+#   SUPABASE_DB_URL   Supabase pooler connection string (Transaction pooler)
+#   SF_CLIENT_ID      ShareFile "Paramount Reporting" API key - client id
+#   SF_CLIENT_SECRET  ShareFile "Paramount Reporting" API key - client secret
+#   SF_USERNAME       ShareFile login the push signs in as (email)
+#   SF_PASSWORD       that login's ShareFile password
+# Optional:
+#   SF_SUBDOMAIN      defaults to "schumacher"
+#   SF_FOLDER_PATH    defaults to "/Shared Folders/PARAMOUNT REPORTING"
+
+on:
+  schedule:
+    # Hourly, Mon-Fri, 12:00-23:00 UTC (~7am-6pm US Eastern in winter).
+    # Note: GitHub may delay scheduled runs under load; this is the independent
+    # file-refresh clock and does not depend on the Netlify hourly LIFT sync.
+    - cron: '0 12-23 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      refresh_lift:
+        description: 'Re-pull LIFT first (use right after a LIFT fix to confirm it landed). Slower.'
+        type: boolean
+        default: false
+
+concurrency:
+  group: paramount-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/paramount-reporting
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Prepare working dirs
+        run: mkdir -p data out
+
+      - name: Re-pull LIFT first (manual refresh only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_lift }}
+        env:
+          LIFT_RUN_URL: https://updates-paramount.netlify.app/.netlify/functions/lift-wip-run
+        run: |
+          echo "Triggering a full LIFT re-pull..."
+          curl -s -m 30 -X POST "$LIFT_RUN_URL" -H "Content-Type: application/json" --data '{}' \
+            || echo "(trigger returned non-200 / timed out - the sync keeps running server-side)"
+          echo "Waiting 150s for the sync to land in Supabase..."
+          sleep 150
+
+      - name: Fetch data from Supabase
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          DATA_DIR: ./data
+        run: python fetch_data.py
+
+      - name: Build the five workbooks
+        env:
+          DATA_DIR: ./data
+          OUT_DIR: ./out
+        run: |
+          python build_split.py
+          python build_sales.py
+          python build_prod.py
+
+      - name: Push to ShareFile
+        env:
+          SF_CLIENT_ID: ${{ secrets.SF_CLIENT_ID }}
+          SF_CLIENT_SECRET: ${{ secrets.SF_CLIENT_SECRET }}
+          SF_USERNAME: ${{ secrets.SF_USERNAME }}
+          SF_PASSWORD: ${{ secrets.SF_PASSWORD }}
+          SF_SUBDOMAIN: ${{ secrets.SF_SUBDOMAIN }}
+          SF_FOLDER_PATH: ${{ secrets.SF_FOLDER_PATH }}
+        run: |
+          python sharefile_push.py \
+            "./out/Paramount COGS & Margin.xlsx" \
+            "./out/Paramount Inventory.xlsx" \
+            "./out/Paramount Payroll.xlsx" \
+            "./out/Paramount Sales.xlsx" \
+            "./out/Paramount Production.xlsx"
+
+      - name: Keep a copy of this run's workbooks
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paramount-workbooks
+          path: tools/paramount-reporting/out/*.xlsx
+          if-no-files-found: ignore
