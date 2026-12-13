@@ -14,9 +14,18 @@ v_order_cogs, v_cogs_by_site, v_cogs_by_order_size, v_margin_by_color,
 v_sales_wpi_weekly, v_sales_customer_monthly, v_sales_by_year_month,
 v_production_by_plant, v_production_by_color).
 """
-import os, sys, json, csv, datetime, urllib.parse
+import os, sys, json, csv, datetime, urllib.parse, decimal
 import psycopg2
 from psycopg2.extras import RealDictCursor
+
+def _json_default(o):
+    """Make any stray psycopg2 Decimal (and date/datetime) JSON-serializable."""
+    if isinstance(o, decimal.Decimal):
+        f = float(o)
+        return int(f) if f == int(f) else round(f, 2)
+    if isinstance(o, (datetime.date, datetime.datetime)):
+        return o.isoformat()
+    raise TypeError(f"not serializable: {type(o).__name__}")
 
 DATA_DIR = os.environ.get("DATA_DIR", ".")
 DB_URL   = os.environ.get("SUPABASE_DB_URL")
@@ -55,9 +64,10 @@ def num(v):
 
 def jdump(name, obj):
     p = os.path.join(DATA_DIR, name)
+    s = json.dumps(obj, default=_json_default)
     with open(p, "w") as f:
-        json.dump(obj, f)
-    print(f"  wrote {name}  ({len(json.dumps(obj))} bytes)")
+        f.write(s)
+    print(f"  wrote {name}  ({len(s)} bytes)")
 
 def csvdump(name, header, rows):
     p = os.path.join(DATA_DIR, name)
