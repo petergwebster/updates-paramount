@@ -36,27 +36,42 @@ def need(name):
 
 
 def authenticate():
-    """Password grant -> (api_base, access_token). Uses the subdomain/apicp the
-    token response returns, not guesses."""
-    url = f"https://{SUBDOMAIN}.sharefile.com/oauth/token"
-    data = {
-        "grant_type": "password",
-        "client_id": need("SF_CLIENT_ID"),
-        "client_secret": need("SF_CLIENT_SECRET"),
-        "username": need("SF_USERNAME"),
-        "password": need("SF_PASSWORD"),
-    }
-    r = requests.post(url, data=data, timeout=TIMEOUT,
-                      headers={"Content-Type": "application/x-www-form-urlencoded"})
-    if r.status_code != 200:
-        sys.exit(f"ERROR: auth failed ({r.status_code}): {r.text[:300]}")
-    j = r.json()
-    sub = j.get("subdomain", SUBDOMAIN)
-    apicp = j.get("apicp", "sharefile.com")
-    token = j["access_token"]
-    api_base = f"https://{sub}.sf-api.com/sf/v3"
-    print(f"auth ok: api_base={api_base}")
-    return api_base, token
+    """Password grant -> (api_base, access_token). Trims whitespace/newlines that
+    sneak into pasted secrets (a common cause of invalid_client), and tries the
+    client creds in the body first, then via HTTP Basic auth as a fallback."""
+    cid  = need("SF_CLIENT_ID").strip()
+    csec = need("SF_CLIENT_SECRET").strip()
+    un   = need("SF_USERNAME").strip()
+    pw   = need("SF_PASSWORD").strip("\r\n")
+    url  = f"https://{SUBDOMAIN}.sharefile.com/oauth/token"
+    print(f"auth attempt: subdomain={SUBDOMAIN} client_id_len={len(cid)} "
+          f"client_id_head={cid[:4]}... secret_len={len(csec)} user={un}")
+
+    def _finish(j):
+        sub = j.get("subdomain", SUBDOMAIN)
+        token = j["access_token"]
+        api_base = f"https://{sub}.sf-api.com/sf/v3"
+        print(f"auth ok: api_base={api_base}")
+        return api_base, token
+
+    hdr = {"Content-Type": "application/x-www-form-urlencoded"}
+
+    # Method 1 — client creds in the form body (ShareFile's documented password grant)
+    body = {"grant_type": "password", "client_id": cid, "client_secret": csec,
+            "username": un, "password": pw}
+    r = requests.post(url, data=body, timeout=TIMEOUT, headers=hdr)
+    if r.status_code == 200:
+        return _finish(r.json())
+    print(f"  method1 (body creds) -> {r.status_code}: {r.text[:200]}")
+
+    # Method 2 — client creds via HTTP Basic auth header, user creds in the body
+    body2 = {"grant_type": "password", "username": un, "password": pw}
+    r2 = requests.post(url, data=body2, timeout=TIMEOUT, headers=hdr, auth=(cid, csec))
+    if r2.status_code == 200:
+        return _finish(r2.json())
+    print(f"  method2 (basic auth) -> {r2.status_code}: {r2.text[:200]}")
+
+    sys.exit("ERROR: ShareFile auth failed on both methods (details above).")
 
 
 def auth_header(token):
