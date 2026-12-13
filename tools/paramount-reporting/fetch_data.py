@@ -72,8 +72,7 @@ def jdump(name, obj):
 def csvdump(name, header, rows):
     p = os.path.join(DATA_DIR, name)
     with open(p, "w", newline="") as f:
-        w = csv.writer(f, delimiter="|", quoting=csv.QUOTE_NONE,
-                       escapechar="\\", quotechar="")
+        w = csv.writer(f, delimiter="|", quoting=csv.QUOTE_NONE, escapechar="\\")
         w.writerow(header)
         for r in rows:
             w.writerow(r)
@@ -83,7 +82,8 @@ def clean(s):
     """Strip delimiter / newlines from a free-text field for QUOTE_NONE csv."""
     if s is None:
         return ""
-    return str(s).replace("|", " ").replace("\r", " ").replace("\n", " ").replace("\\", "/")
+    return (str(s).replace("|", " ").replace("\r", " ").replace("\n", " ")
+            .replace("\\", "/").replace('"', ""))
 
 # ----------------------------------------------------------------------------
 # META: the complete-month window (drives the "Complete Quarter (...)" labels)
