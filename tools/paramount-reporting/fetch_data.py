@@ -52,7 +52,13 @@ conn.set_session(readonly=True, autocommit=True)
 
 def q(sql, args=None):
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
-        cur.execute(sql, args or {})
+        # Pass params only when there are some; with no args, execute(sql) alone
+        # means psycopg2 does NOT treat literal % (e.g. in LIKE patterns) as a
+        # parameter marker.
+        if args:
+            cur.execute(sql, args)
+        else:
+            cur.execute(sql)
         return [dict(r) for r in cur.fetchall()]
 
 def num(v):
