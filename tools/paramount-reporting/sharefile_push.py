@@ -21,8 +21,10 @@ Exit code is non-zero if any file fails, so the workflow goes red.
 """
 import os, sys, requests
 
-SUBDOMAIN  = os.environ.get("SF_SUBDOMAIN", "schumacher").strip()
-FOLDER_PATH = os.environ.get("SF_FOLDER_PATH", "/Shared Folders/PARAMOUNT REPORTING")
+# Use `or` so an empty env var (GitHub passes "" for a secret that doesn't exist)
+# falls back to the default, not to a blank that would make an invalid URL.
+SUBDOMAIN  = (os.environ.get("SF_SUBDOMAIN") or "schumacher").strip()
+FOLDER_PATH = (os.environ.get("SF_FOLDER_PATH") or "/Shared Folders/PARAMOUNT REPORTING").strip()
 TIMEOUT = 120
 
 
