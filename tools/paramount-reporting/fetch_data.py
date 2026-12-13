@@ -392,22 +392,22 @@ csvdump("po_flat.csv",
 
 rows = q(f"""
     select to_char(week_start,'YYYY-MM-DD') ws, bny_headcount, bny_total_hrs, bny_reg_hrs,
-           bny_ot_hrs, bny_pto_hrs, bny_hol_hrs, bny_total_pay,
-           nj_headcount, nj_total_hrs, nj_reg_hrs, nj_ot_hrs, nj_pto_hrs, nj_hol_hrs, nj_total_pay,
-           new_hires_bny, new_hires_nj, exits_bny, exits_nj, open_roles, employees
+           bny_ot_hrs, bny_pto_hrs, bny_hol_hrs, bny_total_pay, bny_bonus_total,
+           nj_headcount, nj_total_hrs, nj_reg_hrs, nj_ot_hrs, nj_pto_hrs, nj_hol_hrs, nj_total_pay, nj_bonus_total,
+           new_hires_bny, new_hires_nj, exits_bny, exits_nj
     from people_weekly
     where week_start >= '{YEAR}-01-01' and week_start < '{YEAR+1}-01-01' order by week_start""")
 csvdump("payroll_flat.csv",
     ["week_start","bny_headcount","bny_total_hrs","bny_reg_hrs","bny_ot_hrs","bny_pto_hrs",
-     "bny_hol_hrs","bny_total_pay","nj_headcount","nj_total_hrs","nj_reg_hrs","nj_ot_hrs",
-     "nj_pto_hrs","nj_hol_hrs","nj_total_pay","new_hires_bny","new_hires_nj","exits_bny",
-     "exits_nj","open_roles","employees"],
+     "bny_hol_hrs","bny_total_pay","bny_bonus_total","nj_headcount","nj_total_hrs","nj_reg_hrs",
+     "nj_ot_hrs","nj_pto_hrs","nj_hol_hrs","nj_total_pay","nj_bonus_total","new_hires_bny",
+     "new_hires_nj","exits_bny","exits_nj"],
     [[r["ws"], num(r["bny_headcount"]), num(r["bny_total_hrs"]), num(r["bny_reg_hrs"]),
       num(r["bny_ot_hrs"]), num(r["bny_pto_hrs"]), num(r["bny_hol_hrs"]), num(r["bny_total_pay"]),
+      num(r["bny_bonus_total"]),
       num(r["nj_headcount"]), num(r["nj_total_hrs"]), num(r["nj_reg_hrs"]), num(r["nj_ot_hrs"]),
-      num(r["nj_pto_hrs"]), num(r["nj_hol_hrs"]), num(r["nj_total_pay"]),
-      num(r["new_hires_bny"]), num(r["new_hires_nj"]), num(r["exits_bny"]), num(r["exits_nj"]),
-      num(r["open_roles"]), num(r["employees"])] for r in rows])
+      num(r["nj_pto_hrs"]), num(r["nj_hol_hrs"]), num(r["nj_total_pay"]), num(r["nj_bonus_total"]),
+      num(r["new_hires_bny"]), num(r["new_hires_nj"]), num(r["exits_bny"]), num(r["exits_nj"])] for r in rows])
 
 conn.close()
 print("DONE.")
