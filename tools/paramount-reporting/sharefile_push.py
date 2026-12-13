@@ -2,19 +2,21 @@
 """
 sharefile_push.py — upload the Paramount reporting files to ShareFile.
 
-Auth: OAuth2 password grant with the "Paramount Reporting" API key, signing in
-as the configured ShareFile user. Then upload each file into the target folder
-(found by path), overwriting in place so ShareFile versions it and the team
-always sees the newest.
+Auth: OAuth2 **refresh-token** grant (the same method the working Triad sf_pull
+uses). A refresh token is minted ONCE via a browser sign-in (see
+paramount_sf_token.py) where 2FA happens that one time; after that every run
+trades the refresh token for a fresh access token — no password, no 2FA.
 
-All inputs come from environment variables (set as GitHub Actions secrets) —
-nothing is hardcoded:
-  SF_CLIENT_ID       the Paramount Reporting API key client id
+Then upload each file into the target folder (found by path), overwriting in
+place so ShareFile versions it and the team always sees the newest.
+
+Environment variables (GitHub Actions secrets) — nothing hardcoded:
+  SF_CLIENT_ID       the "Paramount Reporting GH" API key client id
   SF_CLIENT_SECRET   its client secret
-  SF_USERNAME        the ShareFile login the push acts as (email)
-  SF_PASSWORD        that login's ShareFile password
-  SF_SUBDOMAIN       account subdomain, e.g. "schumacher"  (default: schumacher)
-  SF_FOLDER_PATH     target folder path (default: /Shared Folders/PARAMOUNT REPORTING)
+  SF_REFRESH_TOKEN   the refresh token minted for that key (from paramount_sf_token.py)
+Optional:
+  SF_SUBDOMAIN       account subdomain, default "schumacher"
+  SF_FOLDER_PATH     target folder path, default "/Shared Folders/PARAMOUNT REPORTING"
 
 Usage:  python sharefile_push.py file1.xlsx file2.xlsx ...
 Exit code is non-zero if any file fails, so the workflow goes red.
@@ -23,7 +25,7 @@ import os, sys, requests
 
 # Use `or` so an empty env var (GitHub passes "" for a secret that doesn't exist)
 # falls back to the default, not to a blank that would make an invalid URL.
-SUBDOMAIN  = (os.environ.get("SF_SUBDOMAIN") or "schumacher").strip()
+SUBDOMAIN   = (os.environ.get("SF_SUBDOMAIN") or "schumacher").strip()
 FOLDER_PATH = (os.environ.get("SF_FOLDER_PATH") or "/Shared Folders/PARAMOUNT REPORTING").strip()
 TIMEOUT = 120
 
@@ -36,42 +38,34 @@ def need(name):
 
 
 def authenticate():
-    """Password grant -> (api_base, access_token). Trims whitespace/newlines that
-    sneak into pasted secrets (a common cause of invalid_client), and tries the
-    client creds in the body first, then via HTTP Basic auth as a fallback."""
+    """Refresh-token grant -> (api_base, access_token). Matches the working Triad
+    sf_pull flow: POST to {sub}.sf-api.com/oauth/token with grant_type=refresh_token."""
     cid  = need("SF_CLIENT_ID").strip()
     csec = need("SF_CLIENT_SECRET").strip()
-    un   = need("SF_USERNAME").strip()
-    pw   = need("SF_PASSWORD").strip("\r\n")
-    url  = f"https://{SUBDOMAIN}.sharefile.com/oauth/token"
-    print(f"auth attempt: subdomain={SUBDOMAIN} client_id_len={len(cid)} "
-          f"client_id_head={cid[:4]}... secret_len={len(csec)} user={un}")
-
-    def _finish(j):
-        sub = j.get("subdomain", SUBDOMAIN)
-        token = j["access_token"]
-        api_base = f"https://{sub}.sf-api.com/sf/v3"
-        print(f"auth ok: api_base={api_base}")
-        return api_base, token
-
-    hdr = {"Content-Type": "application/x-www-form-urlencoded"}
-
-    # Method 1 — client creds in the form body (ShareFile's documented password grant)
-    body = {"grant_type": "password", "client_id": cid, "client_secret": csec,
-            "username": un, "password": pw}
-    r = requests.post(url, data=body, timeout=TIMEOUT, headers=hdr)
-    if r.status_code == 200:
-        return _finish(r.json())
-    print(f"  method1 (body creds) -> {r.status_code}: {r.text[:200]}")
-
-    # Method 2 — client creds via HTTP Basic auth header, user creds in the body
-    body2 = {"grant_type": "password", "username": un, "password": pw}
-    r2 = requests.post(url, data=body2, timeout=TIMEOUT, headers=hdr, auth=(cid, csec))
-    if r2.status_code == 200:
-        return _finish(r2.json())
-    print(f"  method2 (basic auth) -> {r2.status_code}: {r2.text[:200]}")
-
-    sys.exit("ERROR: ShareFile auth failed on both methods (details above).")
+    rtok = need("SF_REFRESH_TOKEN").strip()
+    url  = f"https://{SUBDOMAIN}.sf-api.com/oauth/token"
+    print(f"auth: refresh-token grant, subdomain={SUBDOMAIN}, "
+          f"client_id_len={len(cid)}, refresh_token_len={len(rtok)}")
+    r = requests.post(url, data={
+        "grant_type": "refresh_token", "client_id": cid,
+        "client_secret": csec, "refresh_token": rtok}, timeout=TIMEOUT,
+        headers={"Content-Type": "application/x-www-form-urlencoded"})
+    if r.status_code != 200:
+        sys.exit(f"ERROR: refresh-token auth failed ({r.status_code}): {r.text[:300]}")
+    j = r.json()
+    # Tell us whether ShareFile rotated the refresh token (decides CI storage).
+    new_rt = j.get("refresh_token")
+    if new_rt and new_rt != rtok:
+        print("NOTE: ShareFile returned a NEW refresh_token (ROTATION). The stored "
+              "SF_REFRESH_TOKEN may be single-use; if the next run fails auth we must "
+              "persist the rotated token. (new token starts " + new_rt[:6] + "...)")
+    else:
+        print("refresh_token is stable / reusable — safe to keep in the secret.")
+    sub = j.get("subdomain", SUBDOMAIN)
+    token = j["access_token"]
+    api_base = f"https://{sub}.sf-api.com/sf/v3"
+    print(f"auth ok: api_base={api_base}")
+    return api_base, token
 
 
 def auth_header(token):
@@ -96,7 +90,6 @@ def upload_one(api_base, token, folder_id, filepath):
     """Two-step ShareFile upload: get the upload spec (ChunkUri), then POST the
     file as multipart/form-data. overwrite=true replaces (versions) same name."""
     fname = os.path.basename(filepath)
-    # 1) upload spec
     r = requests.get(f"{api_base}/Items({folder_id})/Upload",
                      params={"method": "standard", "raw": "false",
                              "fileName": fname, "overwrite": "true"},
@@ -106,7 +99,6 @@ def upload_one(api_base, token, folder_id, filepath):
     chunk_uri = r.json().get("ChunkUri")
     if not chunk_uri:
         raise RuntimeError(f"no ChunkUri for {fname}: {r.text[:300]}")
-    # 2) multipart POST (binary!)
     with open(filepath, "rb") as fh:
         files = {"File1": (fname, fh,
                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
