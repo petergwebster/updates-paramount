@@ -308,7 +308,7 @@ jdump("prod_data.json", {"weekly": pweekly, "byplant": byplant, "ground": ground
 # ----------------------------------------------------------------------------
 print("flats ...")
 rows = q(f"""
-    select to_char(invoice_date,'YYYY-MM-DD') invoice_date, to_char(month,'YYYY-MM') month,
+    select to_char(invoice_date,'YYYY-MM-DD') invoice_date, to_char(month,'YYYY-MM') as ym,
            site, customer_type, customer_name, product_type, pattern, colors_count,
            gross_yards, revenue, material, ink, freight, labor, occupancy, total_cogs,
            round(revenue-total_cogs) margin, complete
@@ -319,7 +319,7 @@ csvdump("cogs_flat.csv",
     ["invoice_date","month","site","customer_type","customer","product_type","pattern",
      "colors","yards","revenue","material","ink","freight","labor","occupancy","total_cogs",
      "margin","complete"],
-    [[r["invoice_date"], r["month"], clean(r["site"]), clean(r["customer_type"]),
+    [[r["invoice_date"], r["ym"], clean(r["site"]), clean(r["customer_type"]),
       clean(r["customer_name"]), clean(r["product_type"]), clean(r["pattern"]),
       r["colors_count"], num(r["gross_yards"]), num(r["revenue"]), num(r["material"]),
       num(r["ink"]), num(r["freight"]), num(r["labor"]), num(r["occupancy"]),
