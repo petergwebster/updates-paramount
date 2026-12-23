@@ -62,14 +62,14 @@ def monthly_tab(name, heading, unit, series, note=None):
     return tot
 
 def ground_tab(name, heading, site, ct, note):
-    ws=wb.create_sheet(name); title(ws,heading,f"Ground yards x ${GRATE:.2f}/yd (blended rate) — confirm basis. FY{YR} (as of {AS_OF}).")
+    ws=wb.create_sheet(name); title(ws,heading,f"Ground Cost Invoiced = ground yards x avg sisal cost/yd (per-material; validated COGS formula). FY{YR} (as of {AS_OF}).")
     hdr_row(ws,4,["Month","Ground Yds","Ground Cost $"])
-    gy=inv_series(site,ct,"ground"); ty=tc=0
+    gy=inv_series(site,ct,"ground"); gc=inv_series(site,ct,"groundcost"); ty=tc=0
     for i,m in enumerate(MON):
         ws.cell(5+i,1,m).font=F; ws.cell(5+i,1).alignment=L
         c1=ws.cell(5+i,2,round(gy[i])); c1.number_format=NUM; c1.alignment=R; c1.font=F
-        c2=ws.cell(5+i,3,round(gy[i]*GRATE)); c2.number_format=USD; c2.alignment=R; c2.font=F
-        ty+=gy[i]; tc+=gy[i]*GRATE
+        c2=ws.cell(5+i,3,round(gc[i])); c2.number_format=USD; c2.alignment=R; c2.font=F
+        ty+=gy[i]; tc+=gc[i]
     tr=5+len(MON)
     ws.cell(tr,1,"FY Total").font=F_TOT
     c1=ws.cell(tr,2,round(ty)); c1.number_format=NUM; c1.alignment=R; c1.font=F_TOT
@@ -157,13 +157,9 @@ results[6]=monthly_tab("06 BNY Yards Produced","BNY — Total Yards Produced","Y
 results[10]=monthly_tab("10 Para Yards Produced","Paramount — Total Yards Produced (not color)","Yards", prod_series("passaic"),
     note="Printed qty x yield. Plain yards, not color-multiplied.")
 
-# 07 BNY 3rd party ground cost (no BNY ground yds in feed)
-note_tab("07 BNY 3P Ground Cost","BNY — 3rd Party Ground Cost Invoiced",
- [("BNY has no ground yards in the data feed (digital grounds aren't tracked in the ground field).",True),
-  ("",False),
-  ("This needs the ground cost figure from LIFT. Once the LIFT connector is back, we'll pull BNY",False),
-  ("3rd-party ground cost directly. For now there is nothing in the mirror to compute it from.",False)])
-results[7]=None
+# 07 BNY 3rd party ground cost (Digital: ground yards = invoiced yards)
+results[7]=ground_tab("07 BNY 3P Ground Cost","BNY — 3rd Party Ground Cost Invoiced","bny","3rd Party",
+    "Digital: ground yards = invoiced yards (every digital yard prints on a ground).")
 
 # 08 / 09 BNY invoiced yards
 results[8]=monthly_tab("08 BNY 3P Yds Invoiced","BNY — 3rd Party Yards Invoiced","Yards",
@@ -173,7 +169,7 @@ results[9]=monthly_tab("09 BNY ICo Yds Invoiced","BNY — Intercompany Yards Inv
 
 # 11 Para 3rd party ground cost
 results[11]=ground_tab("11 Para 3P Ground Cost","Paramount — 3rd Party Ground Cost Invoiced","passaic","3rd Party",
-    "Estimate at blended all-grounds rate; confirm whether you want per-SKU ground cost from LIFT.")
+    "Screen: ground yards = ground-substrate yards. Hospitality = 0; Rotary +$10/yd.")
 
 # 12 / 13 Para color yards
 results[12]=monthly_tab("12 Para 3P Color Yds","Paramount — 3rd Party Color Yards Invoiced","Color Yds",
@@ -208,7 +204,7 @@ results[14]=round(tot)
 
 # 15 Procurement ground cost
 results[15]=ground_tab("15 Procurement Ground Cost","Procurement — Ground Cost Invoiced","procurement","Schumacher",
-    "Procurement is resale; ground yards are near zero in the feed. Confirm the intended ground-cost basis.")
+    "Procurement is resale; ground yards are minimal.")
 
 # ---------- Cover (move to front) ----------
 cov=wb.create_sheet("Cover",0); title(cov,"2026 Year End Close",
@@ -217,19 +213,19 @@ hdr_row(cov,4,["#","Item","Value","Tab / status"],2)
 cov_items=[
  (1,"Final BNY Inventory on Hand",results[1],"$","01 BNY Inv on Hand"),
  (2,"Final Paramount Inventory on Hand",results[2],"$","02 Para Inv on Hand"),
- (3,"Transfer — Haruki Sisal Ivory (5004716)",None,"","03 — needs LIFT/manual"),
+ (3,"Transfer — Haruki Sisal Ivory (5004716)",None,"","03 — Naomy provides at month-end"),
  (4,"BNY — Yards & Cost Held to Invoice",results[4][1],"$","04 (also "+f"{results[4][0]:,.0f} yds)"),
  (5,"Paramount — Yards & Cost Held to Invoice",results[5][1],"$","05 (also "+f"{results[5][0]:,.0f} yds)"),
  (6,"BNY — Total Yards Produced",results[6],"yds","06 BNY Yards Produced"),
- (7,"BNY — 3rd Party Ground Cost Invoiced",None,"","07 — needs LIFT"),
+ (7,"BNY — 3rd Party Ground Cost Invoiced",results[7],"$","07 BNY 3P Ground Cost"),
  (8,"BNY — 3rd Party Yards Invoiced",results[8],"yds","08 BNY 3P Yds Invoiced"),
  (9,"BNY — Intercompany Yards Invoiced",results[9],"yds","09 BNY ICo Yds Invoiced"),
  (10,"Paramount — Total Yards Produced (not color)",results[10],"yds","10 Para Yards Produced"),
- (11,"Paramount — 3rd Party Ground Cost Invoiced",results[11],"$","11 (est @ blended rate)"),
+ (11,"Paramount — 3rd Party Ground Cost Invoiced",results[11],"$","11 Para 3P Ground Cost"),
  (12,"Paramount — 3rd Party Color Yards Invoiced",results[12],"yds","12 Para 3P Color Yds"),
  (13,"Paramount — Intercompany Color Yards Invoiced",results[13],"yds","13 Para ICo Color Yds"),
  (14,"Procurement — Total Sales (invoiced)",results[14],"$","14 Procurement Sales"),
- (15,"Procurement — Ground Cost Invoiced",results[15],"$","15 (est @ blended rate)"),
+ (15,"Procurement — Ground Cost Invoiced",results[15],"$","15 Procurement Ground Cost"),
 ]
 rr=5
 for n,item,val,unit,tab in cov_items:
@@ -240,7 +236,7 @@ for n,item,val,unit,tab in cov_items:
     else: c.value=val; c.number_format=(USD if unit=="$" else NUM); c.alignment=R; c.font=F
     cov.cell(rr,4,tab).font=F_N; cov.cell(rr,4).alignment=L
     rr+=1
-cov.cell(rr+1,1,"Open items (amber): #3 transfer and #7 BNY ground cost need LIFT; ground costs #11/#15 are estimates at the blended $%.2f/yd rate; HTI value = written value." % GRATE).font=F_N
+cov.cell(rr+1,1,"Ground Cost Invoiced (#7/#11/#15) = ground yards x avg sisal cost/yd (per-material), the validated old-dashboard formula; Digital uses invoiced yards, Hospitality 0, Rotary +$10/yd. #3 transfer: Naomy provides at month-end. HTI value = written value.").font=F_N
 cov.cell(rr+2,1,"Refreshable: once wired into the hourly pipeline this updates itself in ShareFile — at year-end just open the latest version.").font=F_N
 for col,w in zip("ABCD",[4,46,16,30]): cov.column_dimensions[col].width=w
 

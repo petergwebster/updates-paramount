@@ -141,13 +141,24 @@ jdump("scorecard_meta.json", {"as_of": datetime.date.today().isoformat(), "groun
 
 # ============================= YEAR-END CLOSE ================================
 print("year-end ...")
+# Ground Cost Invoiced = ground yards x avg sisal cost/yd (per-material, via order_ledger.material),
+# per the validated old-dashboard COGS formula: Digital(bny) ground yards = invoiced yards;
+# Hospitality = 0; Rotary +$10/yd.
+GC = ("case when ol.product_type ilike '%hospitality%' then 0 "
+      "when ol.product_type ilike '%rotary%' then (case when ol.site='bny' then coalesce(ol.yards_invoiced,0) else coalesce(ol.ground_yards,0) end)*(coalesce(mc.sisal,0)+10) "
+      "else (case when ol.site='bny' then coalesce(ol.yards_invoiced,0) else coalesce(ol.ground_yards,0) end)*coalesce(mc.sisal,0) end")
+MC_CTE = "with mc as (select material, max(avg_sisal_cost_per_yard) sisal from ref_material_cost where avg_sisal_cost_per_yard is not null group by material)"
+
 inv = q(f"""
+{MC_CTE}
 select ol.site, ol.customer_type ct,
   round(sum(coalesce(ol.yards_invoiced,0))) yds,
   round(sum(coalesce(ol.yards_invoiced,0)*coalesce(ol.colors_count,1))) color_yds,
   round(sum(coalesce(ol.ground_yards,0))) ground_yds,
+  round(sum({GC})) ground_cost,
   round(sum(coalesce(ol.invoiced_revenue,0))) rev, count(*) lines
 from order_ledger ol
+left join mc on mc.material = ol.material
 where ol.invoice_date >= '{YR}-01-01' and ol.invoice_date < '{YR+1}-01-01' {NOTEST}
 group by ol.site, ol.customer_type order by ol.site, ol.customer_type""")
 prod = q(f"""
@@ -168,7 +179,7 @@ from lift_onhand where coalesce(qty,0)>0 and location_name not ilike '%testing%'
 group by location_name, location_type order by value desc nulls last""")
 jdump("yearend_summary.json", {
   "invoiced":[{"site":r["site"],"ct":r["ct"],"yds":num(r["yds"]),"color_yds":num(r["color_yds"]),
-    "ground_yds":num(r["ground_yds"]),"rev":num(r["rev"]),"lines":r["lines"]} for r in inv],
+    "ground_yds":num(r["ground_yds"]),"ground_cost":num(r["ground_cost"]),"rev":num(r["rev"]),"lines":r["lines"]} for r in inv],
   "produced":{r["site"]:num(r["yds"]) for r in prod},
   "hti":{r["site"]:{"n":r["n"],"yds":num(r["yds"]),"val":num(r["val"])} for r in htis},
   "onhand_by_loc":[{"location":r["location_name"],"site":r["site"],"type":r["location_type"],
@@ -176,16 +187,18 @@ jdump("yearend_summary.json", {
 })
 
 mrows = q(f"""
+{MC_CTE}
 select 'inv' metric, extract(month from ol.invoice_date)::int mo, ol.site, ol.customer_type ct,
   round(sum(coalesce(ol.yards_invoiced,0))) yds,
   round(sum(coalesce(ol.yards_invoiced,0)*coalesce(ol.colors_count,1))) color_yds,
-  round(sum(coalesce(ol.ground_yards,0))) ground_yds, round(sum(coalesce(ol.invoiced_revenue,0))) rev
-from order_ledger ol
+  round(sum(coalesce(ol.ground_yards,0))) ground_yds, round(sum({GC})) ground_cost,
+  round(sum(coalesce(ol.invoiced_revenue,0))) rev
+from order_ledger ol left join mc on mc.material = ol.material
 where ol.invoice_date >= '{YR}-01-01' and ol.invoice_date < '{YR+1}-01-01' {NOTEST}
 group by 2,3,4
 union all
 select 'prod', extract(month from ol.printed_date)::int, ol.site, null,
-  round(sum(coalesce(ol.qty_printed,0)*coalesce(y.yield,1))), null, null, null
+  round(sum(coalesce(ol.qty_printed,0)*coalesce(y.yield,1))), null, null, null, null
 from order_ledger ol left join ref_product_yield y on y.item_sku=ol.item_sku
 where ol.printed_date >= '{YR}-01-01' and ol.printed_date < '{YR+1}-01-01' {NOTEST}
 group by 2,3""")
@@ -194,9 +207,9 @@ def z(): return [0]*12
 for r in mrows:
     mo = int(r["mo"])-1
     if r["metric"]=="inv":
-        d = minv.setdefault(f"{r['site']}|{r['ct']}", {"yds":z(),"color":z(),"ground":z(),"rev":z()})
+        d = minv.setdefault(f"{r['site']}|{r['ct']}", {"yds":z(),"color":z(),"ground":z(),"groundcost":z(),"rev":z()})
         d["yds"][mo]=float(r["yds"] or 0); d["color"][mo]=float(r["color_yds"] or 0)
-        d["ground"][mo]=float(r["ground_yds"] or 0); d["rev"][mo]=float(r["rev"] or 0)
+        d["ground"][mo]=float(r["ground_yds"] or 0); d["groundcost"][mo]=float(r["ground_cost"] or 0); d["rev"][mo]=float(r["rev"] or 0)
     else:
         mprod.setdefault(r["site"], z())[mo]=float(r["yds"] or 0)
 jdump("yearend_monthly.json", {"inv": minv, "prod": mprod})
