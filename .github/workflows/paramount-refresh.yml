@@ -1,23 +1,16 @@
 name: Paramount reporting refresh
 
-# Rebuilds the five Paramount workbooks from live Supabase data and pushes them
-# to ShareFile. Runs hourly on weekdays, and on demand ("Run workflow").
+# Rebuilds the Paramount workbooks from live Supabase data and pushes them to
+# ShareFile. Runs hourly on weekdays, and on demand ("Run workflow").
+# The original five workbooks build + push first and are fully protected; the
+# Segment Scorecard and 2026 Year End Close are additive steps that cannot block
+# the five (continue-on-error) so a problem there never stops the core refresh.
 #
-# Secrets required (repo Settings -> Secrets and variables -> Actions):
-#   SUPABASE_DB_URL   Supabase pooler connection string (Transaction pooler)
-#   SF_CLIENT_ID      ShareFile "Paramount Reporting" API key - client id
-#   SF_CLIENT_SECRET  ShareFile "Paramount Reporting" API key - client secret
-#   SF_USERNAME       ShareFile login the push signs in as (email)
-#   SF_PASSWORD       that login's ShareFile password
-# Optional:
-#   SF_SUBDOMAIN      defaults to "schumacher"
-#   SF_FOLDER_PATH    defaults to "/Shared Folders/PARAMOUNT REPORTING"
+# Secrets: SUPABASE_DB_URL, SF_CLIENT_ID, SF_CLIENT_SECRET, SF_REFRESH_TOKEN,
+# optional SF_SUBDOMAIN, SF_FOLDER_PATH, SUPABASE_DB_PASSWORD.
 
 on:
   schedule:
-    # Hourly, Mon-Fri, 12:00-23:00 UTC (~7am-6pm US Eastern in winter).
-    # Note: GitHub may delay scheduled runs under load; this is the independent
-    # file-refresh clock and does not depend on the Netlify hourly LIFT sync.
     - cron: '0 12-23 * * 1-5'
   workflow_dispatch:
     inputs:
@@ -76,7 +69,7 @@ jobs:
           python build_sales.py
           python build_prod.py
 
-      - name: Push to ShareFile
+      - name: Push the five to ShareFile
         env:
           SF_CLIENT_ID: ${{ secrets.SF_CLIENT_ID }}
           SF_CLIENT_SECRET: ${{ secrets.SF_CLIENT_SECRET }}
@@ -90,6 +83,36 @@ jobs:
             "./out/Paramount Payroll.xlsx" \
             "./out/Paramount Sales.xlsx" \
             "./out/Paramount Production.xlsx"
+
+      - name: Fetch scorecard + year-end inputs (additive)
+        continue-on-error: true
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          DATA_DIR: ./data
+        run: python fetch_extras.py
+
+      - name: Build scorecard + year-end (additive)
+        continue-on-error: true
+        env:
+          DATA_DIR: ./data
+          OUT_DIR: ./out
+        run: |
+          python build_scorecard.py
+          python build_yearend.py
+
+      - name: Push scorecard + year-end to ShareFile (additive)
+        continue-on-error: true
+        env:
+          SF_CLIENT_ID: ${{ secrets.SF_CLIENT_ID }}
+          SF_CLIENT_SECRET: ${{ secrets.SF_CLIENT_SECRET }}
+          SF_REFRESH_TOKEN: ${{ secrets.SF_REFRESH_TOKEN }}
+          SF_SUBDOMAIN: ${{ secrets.SF_SUBDOMAIN }}
+          SF_FOLDER_PATH: ${{ secrets.SF_FOLDER_PATH }}
+        run: |
+          python sharefile_push.py \
+            "./out/Paramount Segment Scorecard.xlsx" \
+            "./out/2026 Year End Close.xlsx"
 
       - name: Keep a copy of this run's workbooks
         if: always()

@@ -249,6 +249,7 @@ for r in q(f"""
            sum(coalesce(yards_invoiced,0)) yd, count(distinct order_number) o
     from order_ledger
     where invoice_date >= '{YEAR}-01-01' and invoice_date < '{YEAR+1}-01-01' and pattern is not null
+      and coalesce(customer_name,'') not ilike '%test company%'
     group by pattern order by sum(coalesce(invoiced_revenue,0)) desc limit 40"""):
     best.append({"p": r["p"], "rev": num(r["rev"]), "yd": num(r["yd"]), "o": r["o"]})
 jdump("sales_best.json", best)
@@ -275,6 +276,7 @@ for r in q(f"""
     join ref_calendar rc on rc.date = ol.printed_date
     left join ref_product_yield y on y.item_sku = ol.item_sku
     where rc.year_445 = {YEAR} and ol.printed_date is not null
+      and coalesce(ol.customer_name,'') not ilike '%test company%'
     group by rc.week_number, rc.month_label_445, rc.month_number, rc.quarter_label_445
     order by rc.week_number"""):
     pweekly.append({"wk": r["wk"], "ml": r["ml"], "mn": r["mn"], "ql": r["ql"], "s": r["s"],
@@ -293,6 +295,7 @@ for r in q(f"""
     select extract(month from printed_date)::int mn, round(sum(coalesce(ground_yards,0))) gy
     from order_ledger
     where site='passaic' and printed_date >= '{YEAR}-01-01' and printed_date < '{YEAR+1}-01-01'
+      and coalesce(customer_name,'') not ilike '%test company%'
     group by 1 order by 1"""):
     ground.append({"mn": r["mn"], "gy": num(r["gy"])})
 
@@ -338,6 +341,7 @@ rows = q(f"""
     from order_ledger ol
     left join ref_calendar rc on rc.date = ol.invoice_date
     where ol.invoice_date >= '{YEAR}-01-01' and ol.invoice_date < '{YEAR+1}-01-01'
+      and coalesce(ol.customer_name,'') not ilike '%test company%'
     order by ol.invoice_date""")
 csvdump("sales_flat.csv",
     ["invoice_date","month_445","week_445","site","customer_type","customer_name",
@@ -355,6 +359,7 @@ rows = q(f"""
     left join ref_calendar rc on rc.date = ol.printed_date
     left join ref_product_yield y on y.item_sku = ol.item_sku
     where ol.printed_date >= '{YEAR}-01-01' and ol.printed_date < '{YEAR+1}-01-01'
+      and coalesce(ol.customer_name,'') not ilike '%test company%'
     order by ol.printed_date""")
 csvdump("prod_flat.csv",
     ["printed_date","month_445","week_445","site","customer_type","product_type","pattern",
